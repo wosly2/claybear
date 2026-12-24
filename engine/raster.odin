@@ -47,9 +47,14 @@ lerps :: proc(n: int, allocator := context.temp_allocator) -> [][2]f32 {
     return lerps
 }
 
-Scan :: struct {
-    left_max, right_min:   int,
-    left_bary, right_bary: [3]f32,
+Span :: struct {
+    x_min, x_max:       int,
+    min_bary, max_bary: [3]f32,
+}
+
+widen :: proc(s: ^Span, x: int, bary: [3]f32) {
+    if x < s.x_min do s.x_min, s.min_bary = x, bary
+    if x > s.x_max do s.x_max, s.max_bary = x, bary
 }
 
 is_left :: #force_inline proc(p, a, b: [2]int) -> bool {
@@ -90,46 +95,21 @@ triangle :: proc(a, b, c: [2]int, allocator := context.temp_allocator) -> (point
     long_lerps := lerps(len(long), allocator)
 
     mid_is_left := is_left(mid, bot, top) // the order bot, top matters
+    spans := make([]Span, top.y - bot.y + 1, context.temp_allocator)
+    for &s in spans do s.x_min, s.x_max = max(int), min(int)
 
-    scans := make([]Scan, (top.y - bot.y) + 1, allocator)
-    slice.fill(scans, Scan{-999999999999, 999999999999, 0, 0})
+    for p, i in high {l := high_lerps[i]; widen(&spans[top.y - p.y], p.x, wt * l.x + wm * l.y)}
+    for p, i in low {l := low_lerps[i]; widen(&spans[top.y - p.y], p.x, wm * l.x + wb * l.y)}
+    for p, i in long {l := long_lerps[i]; widen(&spans[top.y - p.y], p.x, wt * l.x + wb * l.y)}
 
-    if mid_is_left {
-        for p, i in high {s := &scans[top.y - p.y]; l := high_lerps[i]; if p.x > s.left_max do s.left_max, s.left_bary = p.x, wt * l.x + wm * l.y}
-        for p, i in low {s := &scans[top.y - p.y]; l := low_lerps[i]; if p.x > s.left_max do s.left_max, s.left_bary = p.x, wm * l.x + wb * l.y}
-        for p, i in long {s := &scans[top.y - p.y]; l := long_lerps[i]; if p.x < s.right_min do s.right_min, s.right_bary = p.x, wt * l.x + wb * l.y}
-    } else {
-        for p, i in high {s := &scans[top.y - p.y]; l := high_lerps[i]; if p.x < s.right_min do s.right_min, s.right_bary = p.x, wt * l.x + wm * l.y}
-        for p, i in low {s := &scans[top.y - p.y]; l := low_lerps[i]; if p.x < s.right_min do s.right_min, s.right_bary = p.x, wm * l.x + wb * l.y}
-        for p, i in long {s := &scans[top.y - p.y]; l := long_lerps[i]; if p.x > s.left_max do s.left_max, s.left_bary = p.x, wt * l.x + wb * l.y}
-    }
-
-    total := len(high) + len(low) + len(long)
-    for s in scans do total += max(0, s.right_min - s.left_max - 1)
-    reserve(&points, total)
-    reserve(&barys, total)
-
-    for s, i in scans {
-        y := top.y - i
-        inc := 1 / (f32(s.right_min - s.left_max))
-        t := inc
-        for x in s.left_max + 1 ..< s.right_min {
-            append(&points, {x, y})
-            append(&barys, s.left_bary * (1 - t) + s.right_bary * t)
-            t += inc
+    for s, i in spans {
+        width := s.x_max - s.x_min
+        for x in s.x_min ..= s.x_max {
+            t := f32(x - s.x_min) / f32(width) if width > 0 else 0
+            append(&points, [2]int{x, top.y - i})
+            append(&barys, s.min_bary * (1 - t) + s.max_bary * t)
         }
     }
-
-    seen := make(map[[2]int]struct{}, allocator = allocator)
-
-    // vertices go first so we can be exact
-    emit(&points, &barys, &seen, a, {1, 0, 0})
-    emit(&points, &barys, &seen, b, {0, 1, 0})
-    emit(&points, &barys, &seen, c, {0, 0, 1})
-
-    for p, i in high {l := high_lerps[i]; emit(&points, &barys, &seen, p, wt * l.x + wm * l.y)}
-    for p, i in low {l := low_lerps[i]; emit(&points, &barys, &seen, p, wm * l.x + wb * l.y)}
-    for p, i in long {l := long_lerps[i]; emit(&points, &barys, &seen, p, wt * l.x + wb * l.y)}
 
     return
 }
