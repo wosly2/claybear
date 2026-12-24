@@ -3,83 +3,88 @@ package main
 import "core:fmt"
 import "core:math"
 import "core:mem"
+import "core:time"
 import e "engine"
 import sdl "vendor:sdl3"
 
-W :: 320
-H :: 240
+W :: 30
+H :: 30
+
+S :: 200
 
 AppState :: struct {
-	app_should_close: bool,
-}
-
-handle_events :: proc(e: sdl.Event, data: rawptr) {
-	app := cast(^AppState)data
-	if e.type == .QUIT {
-		app.app_should_close = true
-	}
+    app_should_close: bool,
 }
 
 _main :: proc() {
-	app := AppState{}
+    app := AppState{}
 
-	window, ok := e.init_window(W, H)
-	defer e.destroy_window(window)
-	if !ok do return
+    window, ok := e.init_window("claybear", W * S, H * S, 1)
+    if !ok do return
+    defer e.destroy_window(window)
 
+    buf := e.get_window_buffer(window)
 
-	test_image: e.Image(e.Color)
-	test_image, ok = e.load_color_image("./assets/textures/test.png")
-	if !ok do panic("failed to load test image!")
+    {
+        timed("rasterizer")
 
-	test_image_2: e.Image(e.Color)
-	test_image_2, ok = e.load_color_image("./assets/textures/test2.png")
-	if !ok do panic("failed to load test image!")
+        e.draw_triangle_bary(
+            buf,
+            {2, 3} * S,
+            {8, 28} * S,
+            {20, 11} * S,
+            e.alpha(e.RED, 0xff / 2),
+            e.alpha(e.GREEN, 0xff / 2),
+            e.alpha(e.BLUE, 0xff / 2),
+        )
+    }
 
-	frame := 0
-	for {
-		e.window_poll_events(handle_events, &app)
+    for {
+        for event in e.poll_events() {
+            if (event.type == .KEY_DOWN && event.key.scancode == .ESCAPE) || event.type == .QUIT do app.app_should_close = true
+        }
 
-		if app.app_should_close do break
+        if app.app_should_close do break
 
-		for y in 0 ..< H {
-			for x in 0 ..< W {
-				r := u8(u32(x + frame) & 0xFF)
-				g := u8(u32(y) & 0xFF)
-				b := 0xFF - r
+        e.fill_image(buf, e.WHITE)
 
-				e.set_pixel(e.get_window_buffer(window), {x, y}, {r, g, b, 0xFF})
-			}
-		}
-		frame += 1
+        e.draw_triangle_bary(
+            buf,
+            {2, 3} * S,
+            {8, 28} * S,
+            {20, 11} * S,
+            e.alpha(e.RED, 0xff / 2),
+            e.alpha(e.GREEN, 0xff / 2),
+            e.alpha(e.BLUE, 0xff / 2),
+        )
 
-		e.blit_image(&test_image, e.get_window_buffer(window), {10, 40})
-		e.blit_image(
-			&test_image_2,
-			e.get_window_buffer(window),
-			{80, 40 + 80 + int(math.round(80 * math.sin(f16(frame) / 10)))},
-		)
+        e.window_update_buffer(window)
+        free_all(context.temp_allocator)
+    }
+}
 
-		e.window_update_buffer(window)
-	}
+@(deferred_in_out = timed_end)
+timed :: proc(name: string) -> time.Tick {
+    return time.tick_now()
+}
 
-	e.destroy_image(test_image)
-	e.destroy_image(test_image_2)
+timed_end :: proc(name: string, start: time.Tick) {
+    fmt.printfln("%s finished in %v", name, time.tick_since(start))
 }
 
 run_tracked :: proc(f: proc()) {
-	track: mem.Tracking_Allocator
-	mem.tracking_allocator_init(&track, context.allocator)
-	defer mem.tracking_allocator_destroy(&track)
-	context.allocator = mem.tracking_allocator(&track)
+    track: mem.Tracking_Allocator
+    mem.tracking_allocator_init(&track, context.allocator)
+    defer mem.tracking_allocator_destroy(&track)
+    context.allocator = mem.tracking_allocator(&track)
 
-	f()
+    f()
 
-	for _, leak in track.allocation_map {
-		fmt.eprintfln("%v leaked %m", leak.location, leak.size)
-	}
+    for _, leak in track.allocation_map {
+        fmt.eprintfln("%v leaked %m", leak.location, leak.size)
+    }
 }
 
 main :: proc() {
-	run_tracked(_main)
+    run_tracked(_main)
 }
